@@ -3,9 +3,18 @@ import json
 import logging
 from typing import List, Optional, Any
 from config import settings
-from utils import parse_llm_json
 
 llm_logger = logging.getLogger("llm_responses")
+
+
+class AIProviderError(RuntimeError):
+    """The model server failed or returned nothing usable.
+
+    Raised instead of returning an error string, so transport failures can
+    never leak into narration, NPC memory, or generated content.  Callers
+    decide how to degrade: procedural fallback for content generation, a
+    neutral in-character line for narration.
+    """
 
 class AIProvider:
     """Base class for AI interaction"""
@@ -66,23 +75,25 @@ class LMStudioProvider(AIProvider):
                 "temperature": 0.9 if is_content_generation else 0.8,
                 "max_tokens": 1500 if is_content_generation else 300,
                 "stream": False,
-                "response_format": {"type": "text"} if is_content_generation else {"type": "text"}
             }
 
             response = await self.client.post(f"{self.url}/v1/chat/completions", json=json_payload, timeout=self.timeout)
             response.raise_for_status()
             result = response.json()
 
-            if "choices" in result and len(result["choices"]) > 0:
-                content = result["choices"][0]["message"]["content"]
-                return content
-            return "The AI is silent."
+            choices = result.get("choices") or []
+            if choices:
+                content = choices[0].get("message", {}).get("content")
+                if content and content.strip():
+                    return content
+            llm_logger.error("AI provider returned no usable content: %r", result)
+            raise AIProviderError("AI provider returned no usable content")
 
+        except AIProviderError:
+            raise
         except httpx.HTTPStatusError as e:
-            error_msg = f"API Error: {e.response.status_code} - {e.response.text}"
-            llm_logger.error(error_msg)
-            return error_msg
+            llm_logger.error("AI provider HTTP %s: %s", e.response.status_code, e.response.text[:500])
+            raise AIProviderError(f"AI provider HTTP {e.response.status_code}") from e
         except Exception as e:
-            error_msg = f"AI Error: {str(e)}"
-            llm_logger.error(error_msg)
-            return error_msg
+            llm_logger.error("AI provider failure: %r", e)
+            raise AIProviderError(f"AI provider failure: {e}") from e
