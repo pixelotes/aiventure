@@ -1,8 +1,6 @@
 from __future__ import annotations
-from typing import Dict, List, Optional, Any
-import json
+from typing import Callable, Dict, Iterable, List, Optional, Any, Union
 import logging
-import httpx
 from pydantic import BaseModel, ValidationError
 
 from models import (
@@ -13,6 +11,7 @@ from models import (
 )
 from utils import parse_llm_json, Colors
 from ai_provider import AIProvider
+from .fallbacks import procedural_fallback
 
 llm_logger = logging.getLogger("llm_responses")
 
@@ -33,20 +32,80 @@ class BaseEngine:
         self.combat_opponents: List[BaseCharacter] = []
         self.pending_messages: List[str] = []
 
-    async def _generate_and_validate(self, prompt: str, model_name: str) -> Any:
-        max_retries = 3
-        last_error = None
+    async def _generate_and_validate(
+        self,
+        prompt: str,
+        model_name: str,
+        *,
+        expected_keys: Optional[Iterable[str]] = None,
+        validator: Optional[Callable[[Any], None]] = None,
+        fallback: Optional[Union[Dict[str, Any], Callable[[str], Dict[str, Any]]]] = None,
+        max_retries: int = 3,
+    ) -> Any:
+        """Generate JSON content, repairing, retrying with feedback, then
+        falling back to deterministic procedural content.
+
+        Small models fail in predictable ways, so the order matters:
+        1. parse_llm_json repairs damaged JSON locally, no round trip;
+        2. a retry tells the model exactly what was wrong and asks for
+           corrected JSON only, instead of repeating the same prompt;
+        3. after max_retries the procedural fallback keeps the game
+           playable.  Content generation never blocks on the model.
+        """
+        expected = list(expected_keys or [])
+        last_error: Optional[Exception] = None
+        last_parsed: Any = None
+        current_prompt = prompt
+
         for attempt in range(max_retries):
             try:
-                raw_response = await self.ai.generate_response(prompt, is_content_generation=True, model_name=model_name)
+                raw_response = await self.ai.generate_response(
+                    current_prompt, is_content_generation=True, model_name=model_name
+                )
                 parsed = parse_llm_json(raw_response)
-                if parsed is not None:
-                    return parsed
-                raise json.JSONDecodeError("Failed to parse JSON", raw_response, 0)
-            except (httpx.RequestError, json.JSONDecodeError, ValidationError) as e:
+                if parsed is None:
+                    raise ValueError("response contained no recoverable JSON object")
+                last_parsed = parsed
+                if expected:
+                    if not isinstance(parsed, dict):
+                        raise ValueError(f"expected a JSON object with keys {expected}")
+                    missing = [key for key in expected if key not in parsed]
+                    if missing:
+                        raise ValueError(f"missing required keys: {', '.join(missing)}")
+                if validator is not None:
+                    validator(parsed)
+                return parsed
+            except Exception as e:  # provider, parse and validation failures alike
                 last_error = e
-                llm_logger.error(f"Generation attempt {attempt + 1}/{max_retries} failed. Error: {e}")
-        raise ConnectionError("Failed to generate content after multiple retries.") from last_error
+                llm_logger.error(
+                    "Generation attempt %s/%s failed: %s", attempt + 1, max_retries, e
+                )
+                if attempt + 1 < max_retries:
+                    current_prompt = (
+                        f"{prompt}\n\n"
+                        "Your previous answer could not be used. "
+                        f"Problem: {e}. "
+                        + (f"Required keys: {', '.join(expected)}. " if expected else "")
+                        + "Reply with ONLY the corrected JSON object. "
+                        "No prose, no markdown fences, no trailing commas."
+                    )
+
+        llm_logger.error(
+            "LLM content generation degraded to procedural fallback after %s attempts: %s",
+            max_retries, last_error,
+        )
+        if callable(fallback):
+            fallback_data = fallback(prompt)
+        elif isinstance(fallback, dict):
+            fallback_data = dict(fallback)
+        else:
+            fallback_data = procedural_fallback(prompt)
+        # Keep whatever the model did manage to produce; fill the gaps.
+        if isinstance(last_parsed, dict) and isinstance(fallback_data, dict):
+            merged = dict(fallback_data)
+            merged.update({k: v for k, v in last_parsed.items() if v not in (None, "", [], {})})
+            return merged
+        return fallback_data
 
     # ── Generic enum self-healing ──────────────────────────────────────
     _ENUM_DEFAULTS: Dict[type, Any] = {

@@ -17,7 +17,7 @@ from models import (
     Direction, CharacterType, CharacterClass, QuestStatus, Item, NPC,
     LocationType, ItemType, GeneralLocation, Coordinates, ServiceType
 )
-from ai_provider import LMStudioProvider
+from ai_provider import LMStudioProvider, AIProviderError
 from utils import Colors, ThinkingSpinner
 from engine import GameEngine, EngineResult
 
@@ -229,6 +229,21 @@ class GameCLI:
         visible_exits = sorted([conn.direction.value.title() for conn in location.connections if conn.is_visible])
         if visible_exits: print(f"Exits: {', '.join([f'{Colors.GREEN}{d}{Colors.ENDC}' for d in visible_exits])}")
         else: print("There are no obvious exits.")
+
+        # Affordances: three concrete next actions, so starting to play
+        # never requires remembering the command list.
+        suggestions = []
+        if npcs: suggestions.append(f"talk {npcs[0].name}")
+        if buildings: suggestions.append(f"enter {buildings[0].name}")
+        if any(f.metadata.get("campfire") for f in location.notable_features):
+            suggestions.append("cook")
+        if location.items:
+            first_item = self.engine.game_state.items.get(location.items[0])
+            if first_item: suggestions.append(f"pick {first_item.name}")
+        if other_features: suggestions.append(f"examine {other_features[0].name}")
+        if visible_exits: suggestions.append(f"go {visible_exits[0].lower()}")
+        suggestions.append("look")
+        print(f"{Colors.CYAN}Try: {' · '.join(suggestions[:3])}{Colors.ENDC}")
 
     def display_intro_screen(self):
         if not self.engine.game_state: return
@@ -904,8 +919,11 @@ class GameCLI:
             player_char = self.engine.game_state.session.player_character
             full_command = f"{command} (Respond as the NPC in 1-2 sentences. Never speak for {player_char.name}.)"
             context = self.engine.build_context_for_ai(target_npc=target_npc)
-            with ThinkingSpinner():
-                response = await self.engine.ai.generate_response(full_command, context)
+            try:
+                with ThinkingSpinner():
+                    response = await self.engine.ai.generate_response(full_command, context)
+            except AIProviderError:
+                response = f"{target_npc.name} seems distracted and says nothing."
             if print_response: print(f"\n🎭 {response}")
             await self.engine.update_npc_memory(target_npc, command, response, self.selected_model)
             return response

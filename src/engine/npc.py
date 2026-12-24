@@ -3,6 +3,7 @@ from typing import Optional
 import random
 
 from models import NPC, NPCGoal, PlayerCharacter
+from ai_provider import AIProviderError
 
 llm_logger = __import__('logging').getLogger("llm_responses")
 
@@ -24,14 +25,18 @@ class NPCMixin:
             # Update mood gradually
             npc.mood = max(0.0, min(1.0, npc.mood + (sentiment * 0.1)))
         except Exception:
-            # Fallback
-            new_summary = await self.ai.generate_response(f"Summarize: {player_msg} -> {ai_msg}", is_content_generation=False, model_name=model_name)
-            npc.interaction_summary = new_summary[:500]
+            # Degraded: keep a plain record instead of asking a failing
+            # model again or storing an error string as memory.
+            npc.interaction_summary = f"Spoke with the player: {player_msg[:200]}"[:500]
 
     async def generate_rumor(self, npc: NPC, model_name: str) -> str:
         context = self.build_context_for_ai()
         prompt = f"The player is asking {npc.name} ({npc.description}) for a rumor. Based on the context, generate a short, intriguing rumor this NPC might know. Respond with just the rumor itself, as a single sentence."
-        rumor = await self.ai.generate_response(prompt, context, model_name=model_name)
+        try:
+            rumor = await self.ai.generate_response(prompt, context, model_name=model_name)
+        except AIProviderError:
+            llm_logger.error("Rumor generation degraded for NPC %s", npc.name)
+            rumor = f"{npc.name} shrugs. \"Nothing worth repeating.\""
         npc.rumors.append(rumor)
         return rumor
 
@@ -41,7 +46,11 @@ class NPCMixin:
             return "You can't learn anything about that."
         context = self.build_context_for_ai()
         prompt = f"The player is studying '{item.name}' ({item.description}). Generate a short lore passage (2-3 sentences) about this item's history and significance."
-        return await self.ai.generate_response(prompt, context, model_name=model_name)
+        try:
+            return await self.ai.generate_response(prompt, context, model_name=model_name)
+        except AIProviderError:
+            llm_logger.error("Item lore generation degraded for %s", item.name)
+            return f"The {item.name} keeps its history to itself."
 
     async def handle_service_request(self, npc: NPC, service_name: str, model_name: str) -> str:
         if not npc.services_offered:

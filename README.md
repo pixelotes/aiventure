@@ -1,264 +1,138 @@
-# AI-Powered Text Adventure Engine
+# AIventure
 
-A sophisticated, AI-powered text adventure game built in Python that creates immersive, procedurally-generated fantasy worlds. The game leverages local Large Language Models via Ollama to provide dynamic storytelling, intelligent NPCs, and contextual responses to player actions.
+A text adventure with a deterministic game engine and a local LLM as
+narrator and content generator. The engine owns the rules: world grid,
+combat, inventory, quests, economy, time, and a Virtual DM that moves
+events through the world whether you act or not. The model writes prose
+and proposes content (locations, NPCs, quests, meals); everything it
+proposes is validated, sanitized, and capped by the engine before it
+touches game state.
 
-## ✨ Features
+It is designed for small local models. When a model returns damaged
+JSON, the engine repairs it locally; when that is not enough, it retries
+with the exact error; when the model or server fails outright, it falls
+back to deterministic procedural content. The game never blocks on the
+model, and transport errors never appear as narration.
 
-### 🎮 **Core Gameplay**
-- **Dynamic World Generation**: Procedurally created fantasy worlds with interconnected locations
-- **Intelligent AI Responses**: Context-aware storytelling powered by local LLMs via Ollama
-- **Rich Environmental Details**: Atmospheric descriptions with ambient sounds, smells, and weather
-- **Interactive Command System**: Natural language commands with comprehensive help system
+## Requirements
 
-### 🗺️ **World & Exploration**
-- **Hierarchical World Structure**: Worlds → Regions → Cities → Districts → Buildings → Rooms
-- **Grid-Based Navigation**: 3x3 starting region with compass-based movement
-- **Dynamic Location Discovery**: Locations reveal details as you explore them
-- **Visual ASCII Map**: Track your exploration with an in-game map system
-- **Environmental Storytelling**: Each location has unique atmosphere, features, and secrets
+- Python 3.11+
+- Any OpenAI-compatible chat completions endpoint:
+  - **LM Studio** (default assumption, `http://localhost:1234`)
+  - **Ollama** via its OpenAI-compatible endpoint
+    (`http://localhost:11434`, the engine appends `/v1/...`)
+  - llama.cpp server, vLLM, or anything else speaking the same API
 
-### 👥 **Characters & NPCs**
-- **Complex Character System**: Detailed stats, equipment, and progression
-- **Intelligent NPCs**: AI-powered conversations with unique personalities and dialogue styles
-- **NPC Roles & Services**: Shopkeepers, innkeepers, quest givers, and craftsmen
-- **Dynamic Relationships**: Reputation and faction systems
-- **Character Classes**: Warriors, mages, rogues, clerics, rangers, and bards
+Small models are the target. Known reasonable choices:
+`ibm/granite-4-h-tiny` (current default), `qwen3:0.6b` (Helm default),
+Qwen2.5-Coder 1.5B, or any 1–8B instruct model. Bigger models write
+better prose; the engine does not need them to function.
 
-### 📦 **Items & Equipment**
-- **Comprehensive Item System**: Weapons, armor, consumables, tools, and quest items
-- **Equipment Bonuses**: Stat modifications from equipped gear
-- **Item Stacking**: Intelligent inventory management for stackable items
-- **Magical Properties**: Enchantments, special abilities, and cursed items
-- **Interactive Objects**: Use items together to solve puzzles and unlock secrets
-
-### 🎯 **Quests & Objectives**
-- **Dynamic Quest Generation**: AI-created fetch quests with procedural placement
-- **Quest Progression Tracking**: Active and completed quest monitoring
-- **Multi-Objective Quests**: Complex objectives with branching paths
-- **Contextual Hints**: Location clues to help find quest items
-- **Meaningful Rewards**: Experience, currency, and unique items
-
-### 🛍️ **Economy & Services**
-- **NPC Services**: Buy/sell items, rest at inns, repair equipment, healing services
-- **Dynamic Pricing**: Price modifiers based on NPC relationships
-- **Currency System**: Gold, silver, and copper coins
-- **Shop Inventories**: NPCs maintain their own stock of goods
-
-### 💾 **Persistence & Management**
-- **JSON Save System**: Complete game state preservation
-- **Auto-save Feature**: Automatic game saving on exit
-- **Session Management**: Named game sessions with timestamps
-- **World State Tracking**: All changes persist between sessions
-
-### 🎲 **Advanced Features**
-- **Hidden Item Discovery**: Search notable features to find concealed items
-- **Combat System**: Turn-based combat with stats and equipment bonuses
-- **Time Progression**: Day/night cycle affecting gameplay
-- **Puzzle Mechanics**: Use items together to solve environmental challenges
-- **AI Rumor Generation**: Dynamic rumors and information from NPCs
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-1. **Python 3.8+** - The game is built with modern Python
-2. **Ollama** - Local LLM server for AI responses
-   ```bash
-   # Install Ollama (see https://ollama.ai)
-   curl -fsSL https://ollama.ai/install.sh | sh
-   
-   # Start Ollama server
-   ollama serve
-   
-   # Pull a recommended model
-   ollama pull qwen2.5-coder:1.5b
-   ```
-
-### Installation
-
-1. **Clone the repository**:
-   ```bash
-   git clone <repository-url>
-   cd ai-text-adventure-engine
-   ```
-
-2. **Create a virtual environment**:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-
-3. **Install dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. **Configure the game** (optional):
-   ```bash
-   cp .env.example .env
-   # Edit .env to customize Ollama URL, model, etc.
-   ```
-
-### Running the Game
+## Quick start
 
 ```bash
-python -m src.cli
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+# Point at your model server (defaults shown)
+export OLLAMA_URL=http://localhost:1234        # LM Studio
+# export OLLAMA_URL=http://localhost:11434     # Ollama
+export OLLAMA_MODEL=ibm/granite-4-h-tiny
+
+python cli.py
 ```
 
-### Docker Support
+Configuration lives in `config.py` (pydantic-settings, `.env` supported).
+The `OLLAMA_*` names are historical; they configure any
+OpenAI-compatible endpoint.
 
-The game includes full Docker support with a web terminal interface:
+## How to play
+
+Movement `go north` / `n`, `look`, `map`, `examine <thing>`,
+`talk <npc>`, `ask <npc> about <topic>`, `pick/drop/equip/use <item>`,
+`enter <building>`, `shop`, `buy/sell <item>`, `cook`, `hunt`, `forage`,
+`status`, `inv`, `save`, `load`, `help`, `quit`. Anything else you type
+is treated as a free-form action and handed to the Virtual DM, which
+narrates the outcome and applies bounded game effects. Each location
+prints three suggested actions (`Try: ...`) so you never need the full
+command list to start playing.
+
+The world is hierarchical (world → regions → districts/buildings →
+rooms), locations are generated as you explore, NPCs keep a memory of
+you, and regional events (storms, festivals, bandits) modify stamina,
+danger, and prices while they last. Saves are JSON files in `saves/`.
+
+## Web terminal and Docker
 
 ```bash
-docker-compose up -d
+docker build -t aiventure .
+docker run -p 8080:8080 \
+  -e OLLAMA_URL=http://host.docker.internal:1234 \
+  -e OLLAMA_MODEL=ibm/granite-4-h-tiny \
+  aiventure
 ```
 
-This provides a web-based terminal using xterm.js, allowing you to play the game through your browser.
+Open `http://localhost:8080`. The same port serves the UI and the
+WebSocket (`/ws`).
 
-## 🎮 How to Play
+## Helm
 
-### Basic Commands
-
-- **Movement**: `go north`, `south`, `east`, `west` or just `n`, `s`, `e`, `w`
-- **Exploration**: `look`, `examine <object>`, `map`
-- **Inventory**: `inventory`, `pick up <item>`, `drop <item>`
-- **Equipment**: `equip <item>`, `unequip <item>`
-- **Interaction**: `use <item>`, `use <item> with <target>`
-
-### Advanced Commands
-
-- **NPCs**: `talk <name>`, `ask <npc> about <topic>`
-- **Services**: `ask <npc> about services`, `buy <item>`, `sell <item>`
-- **Quests**: `ask <npc> about quest`, `complete quest <npc>`
-- **Combat**: `attack <target>`
-- **System**: `status`, `time`, `save`, `load`, `help`
-
-### Tips for New Players
-
-1. **Start by exploring** - Use `look` to examine your surroundings
-2. **Talk to NPCs** - They provide quests, services, and valuable information
-3. **Check notable features** - Use `examine` on interesting objects to find hidden items
-4. **Manage your inventory** - Equip better gear as you find it
-5. **Follow quest hints** - NPCs give location clues for fetch quests
-6. **Use the map** - Track your exploration with the `map` command
-
-## ⚙️ Configuration
-
-### Environment Variables
-
-Key settings in `.env`:
+A chart lives in `helm/` (single replica, PVC for saves/stories,
+optional Traefik ingress). It assumes an in-cluster Ollama by default;
+override `ollama.url` and `ollama.model` in values for LM Studio or any
+other endpoint:
 
 ```bash
-# Ollama Configuration
-OLLAMA_URL=http://localhost:11434
-OLLAMA_MODEL=qwen2.5-coder:1.5b
-OLLAMA_TIMEOUT=600
-
-# Game Settings
-SAVES_DIRECTORY=saves
-LOG_LEVEL=INFO
-LOG_FILE=llm_debug.log
+helm install aiventure ./helm \
+  --set ollama.url=http://ollama.ollama.svc.cluster.local:11434 \
+  --set ollama.model=qwen3:0.6b
 ```
 
-### Recommended Ollama Models
-
-- **qwen2.5-coder:1.5b** - Fast, efficient, good for most gameplay
-- **llama3.1:8b** - More detailed responses, slower
-- **mistral:7b** - Balanced performance and quality
-
-## 🏗️ Architecture
-
-### Game Structure
+## Architecture
 
 ```
+cli.py               terminal UI, command registry, affordance hints
+web_terminal.py      browser terminal (aiohttp + pexpect), port 8080
+config.py            settings (env / .env)
 src/
-├── cli.py          # Main game engine and CLI interface
-├── config.py       # Configuration management
-└── ...
-
-saves/              # JSON save files
-stories/           # Pre-defined story content (future)
-docker/            # Docker configuration with xterm.js
+  models.py          pydantic game state: world, characters, items, quests
+  ai_provider.py     OpenAI-compatible client; failures raise, never narrate
+  json_repair.py     tolerant parser for small-model JSON damage
+  utils.py           spinner, colors, parse_llm_json entry point
+  playtest.py        automated playtest with a mock provider (no LLM needed)
+  engine/
+    base.py          generation pipeline: repair → feedback retry → fallback
+    fallbacks.py     deterministic procedural content for every prompt shape
+    world_gen.py     world, regions, locations, dungeons, interiors
+    dm.py            Virtual DM: tension, events, free-form actions
+    quests.py        fetch and dynamic quests
+    npc.py           NPC memory, rumors, lore, services
+    inventory.py     items, crafting, economy
+    combat.py        turn-based combat
+    activities.py    cooking, hunting, foraging, item-on-feature puzzles
+    persistence.py   JSON save/load
+tests/               unit tests for JSON repair and generation resilience
 ```
 
-### Core Components
+Generation pipeline, in order: the model answers → `json_repair`
+fixes fences, prose wrapping, single quotes, unquoted keys, Python
+literals, trailing commas, comments, and truncated structures →
+expected keys and validators are checked → on failure the model gets
+the exact problem and is asked for corrected JSON only (max 3 attempts)
+→ on exhaustion, `fallbacks.py` produces playable content and any
+partial model output is merged into it.
 
-- **GameEngine**: Central game logic and state management
-- **CompleteGameState**: Comprehensive world state model
-- **Pydantic Models**: Type-safe data structures for all game entities
-- **AI Integration**: Seamless Ollama LLM integration for dynamic content
-
-## 🛠️ Development
-
-### Running Tests
+## Development
 
 ```bash
-pytest
+pip install pytest
+python -m pytest tests -q
+
+# Full automated playtest against a mock provider, no model server needed:
+PYTHONPATH=.:src python src/playtest.py
 ```
 
-### Code Formatting
-
-```bash
-black src/
-```
-
-### Adding New Features
-
-The game is designed with extensibility in mind:
-
-- **New Item Types**: Extend the `ItemType` enum and add handling logic
-- **New NPC Roles**: Add roles to `NPCRole` and implement service logic
-- **New Quest Types**: Extend quest generation and completion systems
-- **New Locations**: Add location types and generation logic
-
-## 🎯 Technical Highlights
-
-- **Type Safety**: Comprehensive Pydantic models ensure data integrity
-- **Async Design**: Non-blocking AI calls for responsive gameplay  
-- **Flexible AI Integration**: Easy to swap LLM models and providers
-- **Rich Game State**: Everything persists - locations, NPCs, quests, inventory
-- **Modular Architecture**: Clean separation of concerns for easy extension
-
-## 🐛 Troubleshooting
-
-### Common Issues
-
-1. **Ollama Connection Failed**
-   - Ensure Ollama is running: `ollama serve`
-   - Check the URL in configuration
-   - Verify the model is downloaded: `ollama list`
-
-2. **Slow Response Times**
-   - Try a smaller model like `qwen2.5-coder:1.5b`
-   - Increase `OLLAMA_TIMEOUT` in configuration
-   - Check system resources
-
-3. **Save File Issues**
-   - Ensure `saves/` directory exists
-   - Check file permissions
-   - Verify JSON structure isn't corrupted
-
-## 📝 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## 🚗 Roadmap
-
-### Planned Features
-
-- [ ] **Web Frontend**: Browser-based interface with rich graphics
-- [ ] **Database Backend**: PostgreSQL/SQLite support for larger worlds
-- [ ] **Multi-language Support**: Localization for different languages
-- [ ] **Advanced Combat**: Tactical combat with positioning and abilities
-- [ ] **Crafting System**: Item creation and enhancement
-- [ ] **Settlement Building**: Player-owned locations and NPCs
-- [ ] **Multiple Worlds**: Portal system between different realms
-- [ ] **Player Companions**: Recruitable NPCs with AI personalities
-
-### Current Status
-
-This is a fully-featured single-player text adventure engine with sophisticated AI integration. The game provides hours of emergent gameplay through procedural generation and intelligent NPC interactions.
-
----
-
-**Ready to embark on your AI-powered adventure? Install Ollama, clone the repo, and let the magic begin!** ✨
+The playtest drives a scripted session (world creation, movement,
+quests, combat, cooking, save/load) and prints a bug report. It is the
+fastest way to check engine changes without a model.

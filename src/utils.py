@@ -90,43 +90,12 @@ class ThinkingSpinner:
 
 
 def parse_llm_json(raw_text: str) -> Optional[Any]:
+    """Parse JSON from an LLM response, repairing small-model damage.
+
+    Handles markdown fences, surrounding prose, single quotes, unquoted
+    keys, Python literals, trailing commas, comments and truncated
+    structures.  See json_repair.py for the full list.
     """
-    Robustly parses JSON from LLM responses, handling markdown blocks and extra text.
-    """
-    if not raw_text:
-        return None
+    from json_repair import repair_llm_json
 
-    # Step 1: Try direct parsing
-    try:
-        return json.loads(raw_text.strip())
-    except json.JSONDecodeError:
-        pass
-
-    # Step 2: Extract from markdown code blocks (```json ... ``` or ``` ... ```)
-    # This regex looks for code blocks and captures the content inside.
-    # It tries to find 'json' tag first, then falls back to any code block.
-    code_block_patterns = [
-        r"```json\s*(.*?)\s*```",
-        r"```\s*(.*?)\s*```"
-    ]
-    
-    for pattern in code_block_patterns:
-        matches = re.findall(pattern, raw_text, re.DOTALL)
-        for match in matches:
-            try:
-                return json.loads(match.strip())
-            except json.JSONDecodeError:
-                continue
-
-    # Step 3: Last ditch attempt - find the first '{' and last '}'
-    try:
-        start_idx = raw_text.find('{')
-        end_idx = raw_text.rfind('}')
-        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-            json_str = raw_text[start_idx:end_idx + 1]
-            return json.loads(json_str)
-    except (ValueError, json.JSONDecodeError):
-        pass
-
-    logger.error(f"Failed to parse JSON from LLM response: {raw_text[:200]}...")
-    return None
+    return repair_llm_json(raw_text)
